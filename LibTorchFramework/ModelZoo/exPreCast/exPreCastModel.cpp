@@ -63,6 +63,11 @@ exPreCastModel::exPreCastModel(
     motionFusions = register_module("motion_fusions", torch::nn::ModuleList());
 #endif
 
+#ifdef MODIFIED_V2
+    motionEncoder = register_module("motion_encoder", MotionVectorEncoder(2, 32, embedDim));
+    detailFusion = register_module("detail_fusion", DetailAwareFusion(outChans, 64, 0.20f));
+#endif
+
 
     //
     // calculate temporal dimensions
@@ -253,7 +258,53 @@ void exPreCastModel::InitWeights(torch::nn::Module& m)
 
 torch::Tensor exPreCastModel::forward(torch::Tensor xWithFlow)
 {
-  
+#ifdef MODIFIED_V2
+    TORCH_CHECK(
+        xWithFlow.size(1) >= inputFrames + outputFrames,
+        "exPreCastModel(MODIFIED_V2): expected at least ",
+        inputFrames + outputFrames,
+        " frames along dim 1, got ",
+        xWithFlow.size(1));
+
+    auto x = xWithFlow.narrow(1, 0, inputFrames); // [B, T_in, C, H, W]
+    auto predOptFlow = xWithFlow.narrow(1, inputFrames, outputFrames); // [B, T_out, C, H, W]
+
+    torch::Tensor uvFlow;
+    const int64_t uvFrames = xWithFlow.size(1) - inputFrames - outputFrames;
+    if (uvFrames > 0)
+    {
+        auto uvRaw = xWithFlow.narrow(1, inputFrames + outputFrames, uvFrames);
+        const int64_t B = uvRaw.size(0);
+        const int64_t C = uvRaw.size(2);
+        const int64_t H = uvRaw.size(3);
+        const int64_t W = uvRaw.size(4);
+
+        if (C == 2)
+        {
+            // [B, T_uv, 2, H, W] -> [B, 2, T_uv, H, W]
+            uvFlow = uvRaw.permute({ 0, 2, 1, 3, 4 }).contiguous();
+        }
+        else if (C == 1 && uvFrames == 2 * outputFrames)
+        {
+            // Stacked [u_frames; v_frames] along dim 1 -> [B, 2, T_out, H, W]
+            uvFlow = uvRaw.squeeze(2).view({ B, 2, outputFrames, H, W });
+        }
+        else if (C == 1 && uvFrames == 2)
+        {
+            // Static 2-channel (u, v) field -> [B, 2, 1, H, W]
+            uvFlow = uvRaw.squeeze(2).unsqueeze(2);
+        }
+        else
+        {
+            // Fallback for 1-channel flow tensor -> [B, 2, T_uv, H, W]
+            uvFlow = uvRaw.squeeze(2).unsqueeze(1).repeat({ 1, 2, 1, 1, 1 });
+        }
+    }
+
+    //update loaded shape to match exPrecast input [B, 1, SeqLen, H, W]
+    x = x.squeeze(2);
+    x = x.unsqueeze(1);
+#else
     auto chunks = xWithFlow.chunk(2, 1);
 
     auto x = chunks[0]; // [B, C, 1, H, W]    
@@ -272,10 +323,18 @@ torch::Tensor exPreCastModel::forward(torch::Tensor xWithFlow)
     // Extract optical forecast features once.
     auto opticalFeatures = opticalEncoder->forward(predOptFlow);
 #endif
+#endif
 
     // Main exPreCast encoder.
     //[4, 1, 12, 256, 256] => [4, 96, 6, 64, 64]
     x = patchEmbed->forward(x);
+
+#ifdef MODIFIED_V2
+    if (uvFlow.defined())
+    {
+        x = x + motionEncoder->forward(uvFlow, x.size(2), x.size(3), x.size(4));
+    }
+#endif
 
     x = posDrop->forward(x);
 
@@ -345,6 +404,10 @@ torch::Tensor exPreCastModel::forward(torch::Tensor xWithFlow)
     //update result shape back to match input shape
     x = x.squeeze(1);
     x = x.unsqueeze(2);
+
+#ifdef MODIFIED_V2
+    x = detailFusion->forward(x, predOptFlow);
+#endif
       
     return x;
 }

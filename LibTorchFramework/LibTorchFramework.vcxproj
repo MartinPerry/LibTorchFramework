@@ -325,6 +325,7 @@
     <ClInclude Include="ModelZoo\exPreCast\DetailAwareFusion.h" />
     <ClInclude Include="ModelZoo\exPreCast\exPreCastModel.h" />
     <ClInclude Include="ModelZoo\exPreCast\MotionConditionedFusion.h" />
+    <ClInclude Include="ModelZoo\exPreCast\MotionVectorEncoder.h" />
     <ClInclude Include="ModelZoo\exPreCast\OpticalForecastEncoder.h" />
     <ClInclude Include="ModelZoo\exPreCast\PatchEmbed3D.h" />
     <ClInclude Include="ModelZoo\exPreCast\PatchExpanding3D.h" />

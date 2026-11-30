@@ -1,7 +1,8 @@
 #ifndef EXPRECAST_MODEL_H
 #define EXPRECAST_MODEL_H
 
-#define MODIFIED
+//#define MODIFIED
+#define MODIFIED_V2
 
 #include <vector>
 #include <array>
@@ -19,6 +20,7 @@
 #include "./DetailAwareFusion.h"
 #include "./MotionConditionedFusion.h"
 #include "./OpticalForecastEncoder.h"
+#include "./MotionVectorEncoder.h"
 
 namespace ModelZoo {
     namespace exPreCast {
@@ -89,6 +91,11 @@ namespace ModelZoo {
 #ifdef MODIFIED            
             OpticalForecastEncoder opticalEncoder{ nullptr };
             torch::nn::ModuleList motionFusions{ nullptr };
+#endif
+
+#ifdef MODIFIED_V2
+            MotionVectorEncoder motionEncoder{ nullptr };
+            DetailAwareFusion detailFusion{ nullptr };
 #endif
 
 

@@ -1007,6 +1007,9 @@
     <ClInclude Include="ModelZoo\exPreCast\exPreCastModel.h">
       <Filter>Header Files\ModelZoo\exPreCast</Filter>
     </ClInclude>
+    <ClInclude Include="ModelZoo\exPreCast\MotionVectorEncoder.h">
+      <Filter>Header Files\ModelZoo\exPreCast</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Natvis Include="Libtorch.natvis">

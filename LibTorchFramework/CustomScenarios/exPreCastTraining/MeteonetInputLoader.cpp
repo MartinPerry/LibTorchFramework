@@ -255,6 +255,8 @@ std::pair<torch::Tensor, torch::Tensor> MeteonetInputLoader::LoadSequence(const 
         }
     }
     
+    //====================================================
+
     std::filesystem::path outputDir = sets.datasetPath;
     outputDir.append("lucas_kanade");
 
@@ -280,6 +282,50 @@ std::pair<torch::Tensor, torch::Tensor> MeteonetInputLoader::LoadSequence(const 
     {
         predData.resize(prev.size(), 0.0f);
     }
+    //====================================================
+
+    std::filesystem::path outputDirUv = sets.datasetPath;
+    outputDirUv.append("lucas_kanade_uv");
+
+    std::filesystem::path prevPathUv = sets.datasetPath;
+    prevPathUv.append(si.sequenceFiles[sets.prevSeqLen - 2]);
+
+    std::filesystem::path lastPathUv = sets.datasetPath;
+    lastPathUv.append(si.sequenceFiles[sets.prevSeqLen - 1]);
+
+    std::string flowFileNameU = "u_";
+    flowFileNameU += prevPathUv.stem().string();
+    flowFileNameU += "_";
+    flowFileNameU += lastPathUv.stem().string();
+
+    std::filesystem::path predFileNameU = outputDirUv;
+    predFileNameU.append(flowFileNameU);
+
+    std::vector<float> uData;
+    Lz4FileReader lz4u(predFileNameU.string().c_str());
+    lz4u.ReadAll(uData);
+    lz4u.Close();
+
+    std::string flowFileNameV = "v_";
+    flowFileNameV += prevPathUv.stem().string();
+    flowFileNameV += "_";
+    flowFileNameV += lastPathUv.stem().string();
+
+    std::filesystem::path predFileNameV = outputDirUv;
+    predFileNameV.append(flowFileNameV);
+
+    std::vector<float> vData;
+    Lz4FileReader lz4v(predFileNameV.string().c_str());
+    lz4v.ReadAll(vData);
+    lz4v.Close();
+
+    auto tu = TorchUtils::make_tensor(std::move(uData),
+        { 1, 1, sets.imgH, sets.imgW });
+
+    auto tv = TorchUtils::make_tensor(std::move(vData),
+        { 1, 1, sets.imgH, sets.imgW });
+
+    //====================================================
 
     auto tPrev = TorchUtils::make_tensor(std::move(prev),
         { sets.prevSeqLen, sets.imgChannelsCount, sets.imgH, sets.imgW });
@@ -290,7 +336,7 @@ std::pair<torch::Tensor, torch::Tensor> MeteonetInputLoader::LoadSequence(const 
     auto tFlow = TorchUtils::make_tensor(std::move(predData),
         { sets.futureSeqLen, sets.imgChannelsCount, sets.imgH, sets.imgW });
 
-    auto merged = torch::cat({ tPrev, tFlow }, 0);
+    auto merged = torch::cat({ tPrev, tFlow, tu, tv }, 0);    
 
     return { merged, tFut };
 }
@@ -300,8 +346,12 @@ void MeteonetInputLoader::PrecalcVectorField()
     std::filesystem::path outputDir = sets.datasetPath;
     outputDir.append("lucas_kanade");
 
+    std::filesystem::path outputDirUV = sets.datasetPath;
+    outputDirUV.append("lucas_kanade_uv");
+
     std::error_code ec;
     std::filesystem::create_directories(outputDir, ec);
+    std::filesystem::create_directories(outputDirUV, ec);
 
    
     const unsigned int threadCount = std::max(1u, std::thread::hardware_concurrency());
@@ -348,15 +398,55 @@ void MeteonetInputLoader::PrecalcVectorField()
                     flowFileName += "_";
                     flowFileName += lastPath.stem().string();
 
+                    std::string uDirFileName = "u_" + prevPath.stem().string();
+                    uDirFileName += "_";
+                    uDirFileName += lastPath.stem().string();
+
+                    std::string vDirFileName = "v_" + prevPath.stem().string();
+                    vDirFileName += "_";
+                    vDirFileName += lastPath.stem().string();
+
                     std::filesystem::path predFileName = outputDir;
                     predFileName.append(flowFileName);
+
+                    std::filesystem::path uFileName = outputDirUV;
+                    uFileName.append(uDirFileName);
+
+                    std::filesystem::path vFileName = outputDirUV;
+                    vFileName.append(vDirFileName);
+
+                    bool flowLoaded = false;
+
+                    if ((!std::filesystem::exists(uFileName)) && (!std::filesystem::exists(vFileName)))
+                    {
+                        auto tmpStart = LoadAsImage(prevPath.string());
+                        auto tmpEnd = LoadAsImage(lastPath.string());
+
+                        flow->Run(tmpEnd, tmpStart);
+                        flowLoaded = true;
+
+                        const auto& imgU = flow->GetU();
+                        const auto& imgV = flow->GetV();
+
+                        Lz4FileWriter lz4u(uFileName.string().c_str());
+                        lz4u.Write(imgU.GetData());
+                        lz4u.Close();
+
+                        Lz4FileWriter lz4v(vFileName.string().c_str());
+                        lz4v.Write(imgV.GetData());
+                        lz4v.Close();
+                    }
 
                     if (!std::filesystem::exists(predFileName))
                     {
                         auto tmpStart = LoadAsImage(prevPath.string());
                         auto tmpEnd = LoadAsImage(lastPath.string());
 
-                        flow->Run(tmpEnd, tmpStart);
+                        if (flowLoaded == false)
+                        {                            
+                            flow->Run(tmpEnd, tmpStart);
+                            flowLoaded = true;
+                        }
 
                         const size_t imgSize = tmpStart.GetWidth() * tmpStart.GetHeight();
                         std::vector<float> predData(sets.futureSeqLen * imgSize);
